@@ -41,8 +41,6 @@ Tracking what's left. Roughly ordered by priority.
 
 ## Security (do before going public)
 
-- [ ] **Rotate exposed keys.** Groq, Gemini, and Real-Debrid keys appeared in a
-  screenshot — rotate them.
 - [ ] Keep `test-config.json` / `.env` out of git (already gitignored) — the MediaFusion
   URL embeds the Real-Debrid token and must stay private.
 
