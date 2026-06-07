@@ -1,0 +1,42 @@
+# Deploy: Hebrew AI Subtitles addon + Caddy (auto-HTTPS) on an always-on VM.
+# Stremio requires HTTPS for remote addons, so Caddy terminates TLS using a free
+# Let's Encrypt cert for your DuckDNS subdomain and reverse-proxies to the app.
+#
+# Set DOMAIN before `docker compose up -d`, e.g.:
+#   export DOMAIN=my-hebrew-subs.duckdns.org
+# (or put DOMAIN=... in a .env file next to this compose file).
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      # Public HTTPS URL the addon advertises for its subtitle files.
+      BASE_URL: "https://${DOMAIN:?set DOMAIN to your duckdns subdomain}"
+      PORT: "7700"
+      # Optional tuning (see .env.example):
+      # TRANSCRIBE_CHUNK_SECONDS: "180"
+      # GEMINI_MODEL: "gemini-2.5-flash"
+    volumes:
+      - ./cache:/app/.cache   # persist generated subtitles across restarts
+    expose:
+      - "7700"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: "${DOMAIN:?set DOMAIN to your duckdns subdomain}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # persisted TLS certificates
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

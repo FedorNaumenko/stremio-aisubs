@@ -1,0 +1,5 @@
+# Caddy auto-provisions and renews a Let's Encrypt cert for {$DOMAIN} (HTTP-01
+# challenge over port 80) and reverse-proxies HTTPS traffic to the addon.
+{$DOMAIN} {
+	reverse_proxy app:7700
+}

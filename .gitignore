@@ -1,0 +1,8 @@
+node_modules/
+.cache/
+cache/
+.env
+*.log
+test-config.json
+out.srt
+.DS_Store
