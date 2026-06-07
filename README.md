@@ -1,9 +1,9 @@
-# Hebrew AI Subtitles — Stremio addon
+# AI Subtitles — Stremio addon
 
-Generates **Hebrew subtitles on the fly** for Stremio. When a title has no Hebrew
-subtitles, this addon either translates an existing English subtitle or — for true
+Generates **subtitles on the fly** for Stremio in your target language. When a title has
+no subtitles you want, this addon either translates an existing subtitle or — for true
 zero-subtitle content — **transcribes your actual stream's audio** (Groq Whisper) and
-translates it to Hebrew (Gemini). Built for a MediaFusion + Real-Debrid setup.
+translates it (Gemini). Built for a MediaFusion + Real-Debrid setup.
 
 Unlike subtitle-translator addons that need you to paste the stream URL by hand, this
 one **auto-resolves the file you're playing** via your MediaFusion + Real-Debrid, so it
@@ -17,13 +17,13 @@ perfect sync.
 ## How it works
 
 1. Stremio asks for subtitles (it only sends the title id + filename, never the stream URL).
-2. **auto mode:** look up an existing English subtitle (OpenSubtitles) → translate to Hebrew.
+2. **auto mode:** look up an existing subtitle (OpenSubtitles) → translate to your language.
 3. **transcribe mode** (or when no subtitle exists):
    - Re-resolve the exact file via your MediaFusion stream endpoint → follow the
      Real-Debrid redirect to a direct, range-requestable URL.
    - Stream the audio through `ffmpeg` in time-windowed **chunks** (segment muxer).
    - Transcribe each chunk with **Groq Whisper** (`whisper-large-v3-turbo`).
-   - Translate each chunk to Hebrew with **Gemini** and append to a growing subtitle file.
+   - Translate each chunk with **Gemini** and append to a growing subtitle file.
 4. The subtitle file is cached and served at the addon's URL.
 
 Because it's chunked, the **start of a title is subtitled within seconds** and the rest
@@ -52,8 +52,8 @@ npm start                  # serves on http://127.0.0.1:7700
 2. Fill in your MediaFusion URL, Groq key, Gemini key, and pick a mode
    (`transcribe` = always transcribe your stream's audio).
 3. Click the generated `stremio://` link (or copy the manifest URL) to install.
-4. Play something, pick **Hebrew AI Subtitles**, then **reselect** (Off → Hebrew AI
-   Subtitles) after a moment to fetch the generated file.
+4. Play something, pick **AI Subtitles**, then **reselect** (Off → AI Subtitles)
+   after a moment to fetch the generated file.
 
 > Local install uses `http://127.0.0.1:7700`, so Stremio must run on the same machine.
 > To use it on a TV/phone, deploy it (below) so it has a public HTTPS URL.
