@@ -11,6 +11,26 @@ const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const GROQ_MAX_BYTES = 24 * 1024 * 1024; // stay under Groq's 25MB upload limit
 const CHUNK_SECONDS = parseInt(process.env.TRANSCRIBE_CHUNK_SECONDS || '180', 10);
 
+// Local whisper.cpp backend (server-side machine paths; kept in env, not the user URL).
+const WHISPER_BIN = process.env.WHISPER_BIN || 'whisper-cli';
+const WHISPER_MODEL = process.env.WHISPER_MODEL || '';
+const WHISPER_THREADS = process.env.WHISPER_THREADS || '';
+const WHISPER_LANG = process.env.WHISPER_LANG || ''; // '' = auto-detect
+
+// 'groq' (cloud) or 'local' (whisper.cpp on this host).
+function resolveProvider(config) {
+  const p = String((config && config.transcribeProvider) || process.env.TRANSCRIBE_PROVIDER || 'groq').toLowerCase();
+  return (p === 'local' || p === 'whisper') ? 'local' : 'groq';
+}
+
+// Groq accepts compressed opus (small upload); whisper.cpp wants 16-bit PCM WAV.
+function audioFormat(config) {
+  if (resolveProvider(config) === 'local') {
+    return { ext: 'wav', codecArgs: ['-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le'] };
+  }
+  return { ext: 'ogg', codecArgs: ['-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '16k'] };
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmtTs = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
 
@@ -26,6 +46,15 @@ const HALLUCINATIONS = [
 
 function normText(t) {
   return String(t || '').toLowerCase().replace(/[^a-z0-9֐-׿]+/g, '');
+}
+
+// True when a cue is ENTIRELY a non-speech annotation ([music], (applause), ♪ …) —
+// whisper.cpp's smaller models emit these as standalone cues. Dropping them avoids
+// noisy subtitles and wasted translation tokens. Mixed lines (real words + a tag) stay.
+function isNonSpeech(t) {
+  const s = String(t || '').trim();
+  if (!s) return true;
+  return /^(?:[\[(][^\])]*[\])]|[♪🎵*_-]|\s)+$/.test(s);
 }
 
 // ---------- Groq ----------
@@ -71,11 +100,62 @@ async function groqTranscribe(filePath, groqKey, promptText) {
   throw lastErr || new Error('Groq failed');
 }
 
+// ---------- local whisper.cpp ----------
+
+// Run whisper.cpp on one audio file, returning the same { language, segments }
+// shape as Groq (segment times in seconds, chunk-relative).
+function whisperLocalTranscribe(filePath, promptText) {
+  if (!WHISPER_MODEL) {
+    return Promise.reject(new Error(
+      'WHISPER_MODEL env required for local transcription (path to a ggml model, e.g. ~/whisper.cpp/models/ggml-base.bin)'));
+  }
+  const outBase = filePath.replace(/\.[^.]+$/, '') + '-w';
+  const outJson = `${outBase}.json`;
+  const args = ['-m', WHISPER_MODEL, '-f', filePath, '-oj', '-of', outBase];
+  if (WHISPER_THREADS) args.push('-t', WHISPER_THREADS);
+  if (WHISPER_LANG) args.push('-l', WHISPER_LANG);
+  if (promptText) args.push('--prompt', String(promptText).slice(0, 600));
+
+  return new Promise((resolve, reject) => {
+    const w = spawn(WHISPER_BIN, args);
+    let stderr = '';
+    w.stderr.on('data', (d) => { stderr += d.toString(); });
+    w.on('error', (err) => reject(err.code === 'ENOENT'
+      ? new Error(`whisper binary not found: "${WHISPER_BIN}" (set WHISPER_BIN; build whisper.cpp first)`)
+      : err));
+    w.on('close', (code) => {
+      if (code !== 0) { reject(new Error(`whisper exited ${code}: ${stderr.slice(0, 300)}`)); return; }
+      let raw;
+      try { raw = fs.readFileSync(outJson, 'utf8'); }
+      catch (e) { reject(new Error(`whisper produced no JSON (${outJson}): ${e.message}`)); return; }
+      finally { fs.unlink(outJson, () => {}); }
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch (e) { reject(new Error(`whisper JSON parse: ${e.message}`)); return; }
+      const tr = Array.isArray(parsed.transcription) ? parsed.transcription : [];
+      resolve({
+        language: parsed.result && parsed.result.language,
+        segments: tr.map((s) => ({
+          start: (s.offsets ? s.offsets.from : 0) / 1000, // whisper.cpp offsets are ms
+          end: (s.offsets ? s.offsets.to : 0) / 1000,
+          text: s.text,
+        })),
+      });
+    });
+  });
+}
+
+// Dispatch one audio file to the configured backend.
+function transcribeFile(filePath, config, promptText) {
+  if (resolveProvider(config) === 'local') return whisperLocalTranscribe(filePath, promptText);
+  if (!config.groqKey) return Promise.reject(new Error('groqKey required for Groq transcription'));
+  return groqTranscribe(filePath, config.groqKey, promptText);
+}
+
 // segments (seconds, chunk-relative) -> cues (ms, absolute via offset)
 function segsToCues(data, offsetMs) {
   const segs = Array.isArray(data.segments) ? data.segments : [];
   return segs
-    .filter((s) => s.text && s.text.trim())
+    .filter((s) => s.text && s.text.trim() && !isNonSpeech(s.text))
     .map((s) => ({
       start: Math.round(s.start * 1000) + offsetMs,
       end: Math.round(s.end * 1000) + offsetMs,
@@ -112,11 +192,12 @@ function ffmpegInputArgs(streamUrl) {
 }
 
 // Whole-file extraction (fallback path + dev audio cache).
-function extractAudio(streamUrl) {
-  const out = path.join(os.tmpdir(), `hebsub-${crypto.randomBytes(6).toString('hex')}.ogg`);
+function extractAudio(streamUrl, fmt) {
+  fmt = fmt || { ext: 'ogg', codecArgs: ['-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '16k'] };
+  const out = path.join(os.tmpdir(), `hebsub-${crypto.randomBytes(6).toString('hex')}.${fmt.ext}`);
   const args = [
     ...ffmpegInputArgs(streamUrl),
-    '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '16k',
+    '-vn', ...fmt.codecArgs,
     '-y', out,
   ];
   return new Promise((resolve, reject) => {
@@ -164,12 +245,13 @@ function parseCsv(csvPath, dir) {
 // segment as it completes so subtitles for the start appear within seconds.
 // Calls onChunkCues(cues) per segment. Returns the full cue list.
 async function transcribeChunked(streamUrl, config, onChunkCues) {
+  const fmt = audioFormat(config);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hebsub-seg-'));
   const csvPath = path.join(dir, 'list.csv');
-  const segPattern = path.join(dir, 'seg_%03d.ogg');
+  const segPattern = path.join(dir, `seg_%03d.${fmt.ext}`);
   const args = [
     ...ffmpegInputArgs(streamUrl),
-    '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '16k',
+    '-vn', ...fmt.codecArgs,
     '-f', 'segment', '-segment_time', String(CHUNK_SECONDS), '-reset_timestamps', '1',
     '-segment_list', csvPath, '-segment_list_type', 'csv',
     segPattern,
@@ -182,7 +264,7 @@ async function transcribeChunked(streamUrl, config, onChunkCues) {
   ff.on('error', (err) => { ffSpawnErr = err.code === 'ENOENT' ? new Error('ffmpeg not installed') : err; ffClosed = true; });
   ff.on('close', (code) => { ffClosed = true; ffCode = code; });
 
-  console.log(`[transcribe] streaming audio in ${CHUNK_SECONDS}s chunks (segment muxer)...`);
+  console.log(`[transcribe] streaming audio in ${CHUNK_SECONDS}s chunks (segment muxer, provider=${resolveProvider(config)})...`);
   const all = [];
   let processed = 0;
   let prevTail = '';
@@ -196,7 +278,7 @@ async function transcribeChunked(streamUrl, config, onChunkCues) {
         const seg = lines[processed];
         const cstart = Date.now();
         try {
-          const data = await groqTranscribe(seg.file, config.groqKey, prevTail);
+          const data = await transcribeFile(seg.file, config, prevTail);
           let cues = segsToCues(data, seg.startMs);
           cues = cleanBoundary(cues, seg.startMs, seg.endMs);
           cues = dedupAgainstTail(cues, all);
@@ -238,6 +320,7 @@ async function transcribeChunked(streamUrl, config, onChunkCues) {
 // ---------- whole-file transcription (fallback) ----------
 
 async function wholeFileTranscribe(streamUrl, config) {
+  const fmt = audioFormat(config);
   const audioCache = process.env.TRANSCRIBE_AUDIO_CACHE;
   let audioPath;
   if (audioCache && fs.existsSync(audioCache)) {
@@ -245,12 +328,12 @@ async function wholeFileTranscribe(streamUrl, config) {
     const mb = (fs.statSync(audioPath).size / 1e6).toFixed(2);
     console.log(`[transcribe] reusing cached audio: ${audioPath} (${mb} MB)`);
   } else {
-    audioPath = await extractAudio(streamUrl);
+    audioPath = await extractAudio(streamUrl, fmt);
     if (audioCache) { try { fs.copyFileSync(audioPath, audioCache); } catch (_) {} }
   }
   try {
-    const data = await groqTranscribe(audioPath, config.groqKey);
-    console.log(`[transcribe] Groq OK: language=${data.language || '?'}, segments=${(data.segments || []).length}`);
+    const data = await transcribeFile(audioPath, config);
+    console.log(`[transcribe] ${resolveProvider(config)} OK: language=${data.language || '?'}, segments=${(data.segments || []).length}`);
     const cues = segsToCues(data, 0);
     console.log('[transcribe] first transcript lines:');
     cues.slice(0, 4).forEach((c) => console.log(`   [${fmtTs(c.start)}] ${c.text}`));
@@ -263,7 +346,9 @@ async function wholeFileTranscribe(streamUrl, config) {
 // Returns cues [{ start, end, text }] in milliseconds, in the audio's language.
 // Chunked (progressive) by default; falls back to whole-file extraction.
 async function transcribeFromStream(streamUrl, config, { onChunkCues } = {}) {
-  if (!config.groqKey) throw new Error('groqKey required for transcription');
+  if (resolveProvider(config) === 'groq' && !config.groqKey) {
+    throw new Error('groqKey required for transcription (or set transcribeProvider=local + WHISPER_MODEL)');
+  }
 
   const forceWhole = process.env.TRANSCRIBE_WHOLE_FILE || process.env.TRANSCRIBE_AUDIO_CACHE;
   if (!forceWhole) {

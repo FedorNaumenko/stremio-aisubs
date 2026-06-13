@@ -55,7 +55,8 @@ async function generateHebrewSrt({ id, type, extra, config, onPartial }) {
   await transcribeFromStream(streamUrl, config, { onChunkCues });
   if (!hebrewSoFar.length) throw new Error('no cues produced');
 
-  console.log(`[generate] ${id} via transcribe(groq): ${hebrewSoFar.length} cues. Sample (source -> hebrew):`);
+  const transcribeProvider = (config.transcribeProvider || process.env.TRANSCRIBE_PROVIDER || 'groq').toLowerCase();
+  console.log(`[generate] ${id} via transcribe(${transcribeProvider}): ${hebrewSoFar.length} cues. Sample (source -> hebrew):`);
   if (firstSample) {
     for (let i = 0; i < firstSample.heb.length; i++) {
       console.log(`   [${fmt(firstSample.src[i].start)}] "${firstSample.src[i].text}" -> "${firstSample.heb[i].text}"`);

@@ -18,8 +18,12 @@ Tracking what's left. Roughly ordered by priority.
     `https://<sub>.duckdns.org/manifest.json`.
   - [ ] Test install + playback on **TV/phone** (remote, with the Mac off).
   - [ ] Confirm cache persists across restarts (mounted `./cache` volume).
-- [ ] **cloudflared tunnel (interim).** As a stopgap for TV testing without Oracle,
-  expose the local server over a temporary HTTPS tunnel and install that manifest URL.
+- [ ] **Run at home + tunnel (alternative to Oracle).** Instead of a cloud VM, run the
+  addon on a home machine and expose it over HTTPS with **`cloudflared`** or **Tailscale
+  Funnel**, then install that manifest URL on the TV/phone. Pairs perfectly with the new
+  local Whisper backend (free + private + no Groq quota). Only caveat: the machine must
+  be on while watching. Likely the best path while the Groq paid account and Oracle
+  signup are both blocked.
 
 ## Robustness
 
@@ -30,6 +34,22 @@ Tracking what's left. Roughly ordered by priority.
 - [ ] **Re-test "The End" hallucination trim.** Boundary trim window was widened
   1500ms → 3000ms (`cleanBoundary` in `src/transcribe.js`) but not re-verified since
   (saving Groq quota). Confirm the 0:02 "The End" cue is gone on a fresh run.
+
+## Features
+
+- [x] **Local Whisper transcription backend.** Added a `local` transcription provider
+  (`transcribeProvider=local`) that runs [`whisper.cpp`](https://github.com/ggerganov/whisper.cpp)
+  on the host instead of Groq — free, private, no rate limit. Pluggable in
+  `src/transcribe.js`; audio is muxed to 16kHz PCM WAV for local, opus for Groq. Configure
+  via `WHISPER_BIN` / `WHISPER_MODEL` env (see `.env.example`).
+  - [x] **Verified end to end** on Clarkson's Farm S04E02 (Intel Mac, `base` model):
+    571 cues, full episode transcribed locally in ~176s, Hebrew output correct, no Groq
+    key used. Fixed env-precedence bug (config default was beating `TRANSCRIBE_PROVIDER`)
+    and added a non-speech-tag filter (`[music]`/`(laughs)`/`♪`) for the smaller models.
+- [ ] **Language selector in configure.** Currently the target language is hardcoded to
+  Hebrew (`TARGET_LANG='heb'` in `src/config.js`). Add a target-language field to the
+  configure page and plumb it through `translate.js` so users can pick any output
+  language (the README is already written language-agnostically).
 
 ## Polish
 

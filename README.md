@@ -34,6 +34,8 @@ fills in — reselect the subtitle in Stremio to fetch the latest version.
 - Node.js 22+ and **`ffmpeg`** on the host (transcription needs it).
 - API keys (bring your own — pay-per-use, no subscription):
   - **Groq** — transcription (`console.groq.com/keys`). Free tier available.
+    *Or* run transcription locally with **whisper.cpp** (free, private, no API key — set
+    `transcribeProvider=local` + `WHISPER_BIN`/`WHISPER_MODEL`; needs a capable CPU/GPU).
   - **Gemini** — translation (`aistudio.google.com/app/api-keys`). Free tier available.
     (OpenAI `gpt-4o-mini` is supported as an alternative.)
   - Your **MediaFusion** addon base URL (it embeds your Real-Debrid token).
@@ -84,8 +86,9 @@ deploy and a few robustness items are still open — see [`TODO.md`](TODO.md).
 | Real-Debrid API key | optional | Direct file URL (often already in the MediaFusion URL) |
 | Translation provider | yes | `gemini` (default) or `openai` |
 | Source mode | yes | `auto` (existing subs → fallback) or `transcribe` (always transcribe audio) |
+| Transcription provider | yes | `groq` (cloud Whisper) or `local` (whisper.cpp on the host — set `WHISPER_BIN`/`WHISPER_MODEL`) |
 | Gemini / OpenAI key | one of | Translation |
-| Groq key | for transcription | Whisper transcription |
+| Groq key | for `groq` transcription | Whisper transcription (not needed for `local`) |
 | OpenSubtitles / SubDL key | optional | Extra subtitle lookup sources |
 
 Keys are encoded into your personal install URL (BYOK) — the **server stores no secrets**.

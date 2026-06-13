@@ -18,6 +18,9 @@ const FIELDS = [
   { key: 'mode', label: 'Source mode', type: 'select',
     options: ['auto', 'transcribe'],
     help: 'auto = use existing English subtitles, fall back to transcription. transcribe = ALWAYS transcribe your stream\'s audio (perfect sync, ignores existing subs; needs MediaFusion + Groq + ffmpeg).' },
+  { key: 'transcribeProvider', label: 'Transcription provider', type: 'select',
+    options: ['groq', 'local'],
+    help: 'groq = Groq cloud Whisper (needs a Groq key, fast on any host). local = run Whisper on this server with whisper.cpp (free, private, no rate limit; set WHISPER_BIN + WHISPER_MODEL env. Needs a capable CPU/GPU — not the free VM).' },
   { key: 'geminiKey', label: 'Gemini API key', type: 'password',
     help: 'From aistudio.google.com/app/api-keys. Free tier available.' },
   { key: 'openaiKey', label: 'OpenAI API key', type: 'password',
@@ -43,6 +46,8 @@ function validate(config) {
 function normalize(config) {
   const c = Object.assign({}, config);
   c.translateProvider = c.translateProvider || 'gemini';
+  // env wins over the bare default so TRANSCRIBE_PROVIDER=local works without editing config
+  c.transcribeProvider = c.transcribeProvider || process.env.TRANSCRIBE_PROVIDER || 'groq';
   c.mode = c.mode || 'auto';
   c.targetLang = TARGET_LANG;
   // strip trailing /manifest.json or slash from mediafusion url
