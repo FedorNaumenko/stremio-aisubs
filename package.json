@@ -5,7 +5,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js"
+    "dev": "node --watch src/server.js",
+    "test": "node tools/selftest.js"
   },
   "keywords": [
     "stremio",
@@ -18,6 +19,7 @@
   "license": "AGPL-3.0",
   "dependencies": {
     "dotenv": "^17.4.2",
+    "express": "^4.22.2",
     "stremio-addon-sdk": "^1.6.10"
   }
 }

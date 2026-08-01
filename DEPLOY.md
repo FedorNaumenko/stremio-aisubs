@@ -1,13 +1,28 @@
-# Deploying the Hebrew AI Subtitles addon (Oracle Cloud Always Free)
+# Deploying the AI Subtitles addon
 
-Goal: run the addon on an always-on free VM so it works on your TV/phone with your
-Mac off. Stremio requires **HTTPS** for remote addons, so we use a free **DuckDNS**
-subdomain + **Caddy** (automatic Let's Encrypt TLS) in front of the Node app.
+Stremio requires **HTTPS** for remote addons, so the addon needs a public HTTPS URL
+before a TV or phone can install it. Two ways to get one:
 
-Everything ships as Docker: `docker-compose.yml` (app + Caddy), `Caddyfile`, and the
-existing `Dockerfile` (node:22-slim + ffmpeg, works on ARM).
+| | **A. Cloud VM** (below) | **B. Home machine + tunnel** ([jump](#option-b--run-at-home-behind-a-tunnel)) |
+|---|---|---|
+| Always on | yes | only while your machine is on |
+| Setup | VM + firewall + DNS + Caddy | one command |
+| Local Whisper (`transcribeProvider=local`) | too slow on a free VM | yes — free, private, no Groq quota |
+
+**B is the quickest start**, and it's the only option that pairs with the local
+whisper.cpp backend. Do A when you want it running with the machine off.
+
+Whichever you pick, the one thing that must be right is **`BASE_URL`** — the addon
+puts it into the subtitle-file URLs it hands Stremio, so it has to be the public
+HTTPS URL, not `127.0.0.1`.
 
 ---
+
+# Option A — cloud VM (Oracle Cloud Always Free)
+
+A free **DuckDNS** subdomain + **Caddy** (automatic Let's Encrypt TLS) in front of the
+Node app. Everything ships as Docker: `docker-compose.yml` (app + Caddy), `Caddyfile`,
+and the existing `Dockerfile` (node:22-slim + ffmpeg, works on ARM).
 
 ## 1. Create the VM (Oracle Cloud Always Free)
 
@@ -80,15 +95,92 @@ docker compose logs -f app    # watch generation logs
 ## 7. Configure and install in Stremio
 
 1. Open `https://my-hebrew-subs.duckdns.org/configure` in a browser.
-2. Fill in your **MediaFusion URL**, **Groq key**, **Gemini key**, set **mode =
-   transcribe** (or auto). Keys are encoded into the manifest URL — the **server
-   stores no secrets**.
+2. Pick your **subtitle language**, fill in your **MediaFusion URL**, **Groq key**,
+   **Gemini key**, and set **mode = transcribe** (or auto). Keys are encoded into the
+   manifest URL — the **server stores no secrets**.
 3. Copy the generated manifest URL (or click the `stremio://` install link), then
    install it in Stremio on your TV/phone.
-4. Play something; pick **Hebrew AI Subtitles**; after a moment **reselect**
-   (Off → Hebrew AI Subtitles) to fetch the generated file. With chunked
-   transcription the start is ready within seconds and the rest fills in on each
-   reselect.
+4. Play something; pick **AI Subtitles**; after a moment **reselect**
+   (Off → AI Subtitles) to fetch the generated file. With chunked transcription the
+   start is ready within seconds and the rest fills in on each reselect.
+
+---
+
+# Option B — run at home behind a tunnel
+
+Run the addon on a machine you already own and let a tunnel provide the public HTTPS
+URL. No VM, no DNS, no firewall rules, no Caddy — the tunnel terminates TLS for you.
+The trade-off is that **the machine must be awake while you watch**.
+
+This is the setup to use with `transcribeProvider=local` (whisper.cpp): a laptop or
+desktop has the CPU for it, a free VM does not, and it costs no Groq quota.
+
+Start the addon first, on the machine that will host it:
+
+```bash
+npm install
+npm start            # http://127.0.0.1:7700
+```
+
+## B1. Tailscale Funnel (recommended — the hostname is stable)
+
+The URL never changes, so your Stremio install URL keeps working across restarts.
+
+```bash
+# once, on the host machine
+tailscale funnel --bg 7700
+tailscale funnel status        # prints https://<machine>.<tailnet>.ts.net
+```
+
+Then restart the addon with `BASE_URL` set to that hostname:
+
+```bash
+BASE_URL=https://<machine>.<tailnet>.ts.net npm start
+```
+
+Funnel exposes the port to the **public internet** (not just your tailnet) — which is
+what Stremio needs. Anyone with the URL reaches your `/configure` page; they can't see
+your keys (those live only in *your* install URL), but they could generate subtitles
+using their own. Turn it off with `tailscale funnel --https=443 off`.
+
+## B2. Cloudflare Tunnel
+
+Quick, throwaway URL — no account needed, but **it changes every time you restart**,
+which invalidates the install URL on your TV:
+
+```bash
+cloudflared tunnel --url http://localhost:7700     # prints https://<random>.trycloudflare.com
+```
+
+For a URL that survives restarts you need a Cloudflare account and a domain:
+
+```bash
+cloudflared tunnel login
+cloudflared tunnel create aisubs
+cloudflared tunnel route dns aisubs subs.example.com
+cloudflared tunnel run --url http://localhost:7700 aisubs
+```
+
+Either way, restart the addon with the matching `BASE_URL`:
+
+```bash
+BASE_URL=https://subs.example.com npm start
+```
+
+## B3. Install in Stremio
+
+Open `$BASE_URL/configure` (from any device), fill the form, and use the generated
+manifest URL — same as step 7 above. Sanity check before touching the TV:
+
+```bash
+curl -sS $BASE_URL/manifest.json | head
+```
+
+> Keep the addon running in the background — `npm start` under `tmux`/`screen`, a
+> `launchd`/`systemd` service, or Docker. Caddy isn't needed behind a tunnel, so start
+> only the `app` service: `DOMAIN=<your-tunnel-host> docker compose up -d app`
+> (compose derives `BASE_URL` from `DOMAIN`). Note the image has no whisper.cpp in it —
+> use `npm start` on the host for `transcribeProvider=local`.
 
 ---
 

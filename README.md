@@ -1,8 +1,9 @@
 # AI Subtitles — Stremio addon
 
-Generates **subtitles on the fly** for Stremio in your target language. When a title has
-no subtitles you want, this addon either translates an existing subtitle or — for true
-zero-subtitle content — **transcribes your actual stream's audio** (Groq Whisper) and
+Generates **subtitles on the fly** for Stremio in your target language (27 to choose
+from — Hebrew, Spanish, Arabic, Japanese, …). When a title has no subtitles you want,
+this addon either translates an existing subtitle or — for true zero-subtitle content —
+**transcribes your actual stream's audio** (Groq Whisper, or whisper.cpp locally) and
 translates it (Gemini). Built for a MediaFusion + Real-Debrid setup.
 
 Unlike subtitle-translator addons that need you to paste the stream URL by hand, this
@@ -51,8 +52,8 @@ npm start                  # serves on http://127.0.0.1:7700
 ```
 
 1. Open <http://127.0.0.1:7700/configure>.
-2. Fill in your MediaFusion URL, Groq key, Gemini key, and pick a mode
-   (`transcribe` = always transcribe your stream's audio).
+2. Pick your **subtitle language**, fill in your MediaFusion URL, Groq key, Gemini key,
+   and pick a mode (`transcribe` = always transcribe your stream's audio).
 3. Click the generated `stremio://` link (or copy the manifest URL) to install.
 4. Play something, pick **AI Subtitles**, then **reselect** (Off → AI Subtitles)
    after a moment to fetch the generated file.
@@ -68,20 +69,28 @@ node tools/test-generate.js test-config.json tt10541088:4:2 series "<filename>"
 # writes out.srt and prints the first cues
 ```
 
-## Deploy (always-on, for TV/phone)
+`npm test` runs an offline self-check (no keys, no network, no media) over the
+subtitle/parsing logic.
 
-See **[DEPLOY.md](DEPLOY.md)** — Docker + Caddy (automatic HTTPS) behind a free DuckDNS
-subdomain, e.g. on a small always-on VM. `docker-compose.yml` and `Caddyfile` are included.
+## Deploy (for TV/phone)
+
+See **[DEPLOY.md](DEPLOY.md)**. Two options:
+
+- **Home machine + tunnel** — one command with Tailscale Funnel or `cloudflared`; the
+  only option fast enough for local whisper.cpp, but your machine must be awake.
+- **Always-on cloud VM** — Docker + Caddy (automatic HTTPS) behind a free DuckDNS
+  subdomain. `docker-compose.yml` and `Caddyfile` are included.
 
 ## Status & roadmap
 
 Core flow (resolve → transcribe → translate → serve) works end to end locally. Remote
-deploy and a few robustness items are still open — see [`TODO.md`](TODO.md).
+deploy is not yet verified end to end — see [`TODO.md`](TODO.md).
 
 ## Configuration fields
 
 | Field | Required | Purpose |
 |---|---|---|
+| Subtitle language | yes | Output language (default Hebrew) — 27 options |
 | MediaFusion base URL | for transcription | Re-resolve the stream you're playing |
 | Real-Debrid API key | optional | Direct file URL (often already in the MediaFusion URL) |
 | Translation provider | yes | `gemini` (default) or `openai` |
