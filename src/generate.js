@@ -3,13 +3,13 @@
 const { fetchExistingSubtitle } = require('./sources');
 const { resolveStreamUrl } = require('./resolve');
 const { transcribeFromStream } = require('./transcribe');
-const { translateToHebrew } = require('./translate');
+const { translateCues } = require('./translate');
 const { buildSrt } = require('./lib/srt');
 
-// Produce a Hebrew SRT string for a given content item.
+// Produce an SRT string in config.targetLang for a given content item.
 // 1) Use an existing (English) subtitle if one exists -> translate.
 // 2) Otherwise re-resolve the stream, transcribe the audio -> translate.
-async function generateHebrewSrt({ id, type, extra, config, onPartial }) {
+async function generateSubtitles({ id, type, extra, config, onPartial }) {
   const emit = typeof onPartial === 'function' ? onPartial : null;
   const fmt = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
 
@@ -24,17 +24,17 @@ async function generateHebrewSrt({ id, type, extra, config, onPartial }) {
     const cues = existing.cues;
     if (!cues || !cues.length) throw new Error('no cues produced');
     const onProgress = emit ? (partial) => { if (partial.length) emit(buildSrt(partial)); } : undefined;
-    const hebrew = await translateToHebrew(cues, config, onProgress);
-    console.log(`[generate] ${id} via translate(${existing.source}): ${hebrew.length} cues. Sample (source -> hebrew):`);
-    for (let i = 0; i < Math.min(3, hebrew.length); i++) {
-      console.log(`   [${fmt(cues[i].start)}] "${cues[i].text}" -> "${hebrew[i].text}"`);
+    const translated = await translateCues(cues, config, onProgress);
+    console.log(`[generate] ${id} via translate(${existing.source}): ${translated.length} cues -> ${config.targetLang}. Sample:`);
+    for (let i = 0; i < Math.min(3, translated.length); i++) {
+      console.log(`   [${fmt(cues[i].start)}] "${cues[i].text}" -> "${translated[i].text}"`);
     }
-    return buildSrt(hebrew);
+    return buildSrt(translated);
   }
 
   // Transcription path: resolve the stream, then transcribe+translate chunk by
   // chunk so the start of the title is subtitled within seconds and the rest
-  // fills in (each chunk's Hebrew is appended and re-emitted).
+  // fills in (each chunk's translation is appended and re-emitted).
   const streamUrl = await resolveStreamUrl(id, type, extra, config);
   if (!streamUrl) {
     throw new Error(config.mode === 'transcribe'
@@ -42,27 +42,27 @@ async function generateHebrewSrt({ id, type, extra, config, onPartial }) {
       : 'no existing subtitle and could not resolve stream for transcription');
   }
 
-  const hebrewSoFar = [];
+  const soFar = [];
   let firstSample = null;
   const onChunkCues = async (chunkCues) => {
     if (!chunkCues || !chunkCues.length) return;
-    const heb = await translateToHebrew(chunkCues, config);
-    if (!firstSample) firstSample = { src: chunkCues.slice(0, 3), heb: heb.slice(0, 3) };
-    hebrewSoFar.push(...heb);
-    if (emit) emit(buildSrt(hebrewSoFar));
+    const out = await translateCues(chunkCues, config);
+    if (!firstSample) firstSample = { src: chunkCues.slice(0, 3), out: out.slice(0, 3) };
+    soFar.push(...out);
+    if (emit) emit(buildSrt(soFar));
   };
 
   await transcribeFromStream(streamUrl, config, { onChunkCues });
-  if (!hebrewSoFar.length) throw new Error('no cues produced');
+  if (!soFar.length) throw new Error('no cues produced');
 
   const transcribeProvider = (config.transcribeProvider || process.env.TRANSCRIBE_PROVIDER || 'groq').toLowerCase();
-  console.log(`[generate] ${id} via transcribe(${transcribeProvider}): ${hebrewSoFar.length} cues. Sample (source -> hebrew):`);
+  console.log(`[generate] ${id} via transcribe(${transcribeProvider}): ${soFar.length} cues -> ${config.targetLang}. Sample:`);
   if (firstSample) {
-    for (let i = 0; i < firstSample.heb.length; i++) {
-      console.log(`   [${fmt(firstSample.src[i].start)}] "${firstSample.src[i].text}" -> "${firstSample.heb[i].text}"`);
+    for (let i = 0; i < firstSample.out.length; i++) {
+      console.log(`   [${fmt(firstSample.src[i].start)}] "${firstSample.src[i].text}" -> "${firstSample.out[i].text}"`);
     }
   }
-  return buildSrt(hebrewSoFar);
+  return buildSrt(soFar);
 }
 
-module.exports = { generateHebrewSrt };
+module.exports = { generateSubtitles };

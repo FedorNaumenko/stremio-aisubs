@@ -4,17 +4,36 @@
 // segment (BYOK pattern). The Stremio SDK router JSON.parses that segment into
 // `config`, which is handed to the subtitles handler.
 
-const TARGET_LANG = 'heb'; // ISO 639-2, Hebrew
+const TARGET_LANG = 'heb'; // default when an install URL predates the language field
+
+// Output languages: ISO 639-2 code (what Stremio wants on the track) -> display name
+// (what the translation prompt says). English is absent on purpose: the source
+// subtitle/transcript is already English, so it would be a no-op translation.
+// Key order is the dropdown order, so the default (heb) sits first.
+const LANGS = {
+  heb: 'Hebrew',
+  ara: 'Arabic', ces: 'Czech', dan: 'Danish', deu: 'German', ell: 'Greek',
+  fin: 'Finnish', fra: 'French', hin: 'Hindi', hun: 'Hungarian', ind: 'Indonesian',
+  ita: 'Italian', jpn: 'Japanese', kor: 'Korean', nld: 'Dutch', nor: 'Norwegian',
+  pol: 'Polish', por: 'Portuguese', ron: 'Romanian', rus: 'Russian', spa: 'Spanish',
+  swe: 'Swedish', tha: 'Thai', tur: 'Turkish', ukr: 'Ukrainian', vie: 'Vietnamese',
+  zho: 'Chinese',
+};
+
+const langName = (code) => LANGS[code] || LANGS[TARGET_LANG];
 
 // Field metadata drives the custom /configure form.
 const FIELDS = [
+  { key: 'targetLang', label: 'Subtitle language', type: 'select',
+    options: Object.keys(LANGS), labels: LANGS,
+    help: 'Language the subtitles are generated in.' },
   { key: 'mediafusionUrl', label: 'MediaFusion base URL', type: 'text',
     placeholder: 'https://mediafusion.elfhosted.com/<your-config>',
     help: 'Your installed MediaFusion addon URL (the part before /manifest.json). Used to auto-resolve the stream for transcription.' },
   { key: 'realDebridKey', label: 'Real-Debrid API key', type: 'password',
     help: 'From real-debrid.com/apitoken. Used to turn a torrent into a direct file URL.' },
   { key: 'translateProvider', label: 'Translation provider', type: 'select',
-    options: ['gemini', 'openai'], help: 'Which AI translates subtitles to Hebrew.' },
+    options: ['gemini', 'openai'], help: 'Which AI translates the subtitles.' },
   { key: 'mode', label: 'Source mode', type: 'select',
     options: ['auto', 'transcribe'],
     help: 'auto = use existing English subtitles, fall back to transcription. transcribe = ALWAYS transcribe your stream\'s audio (perfect sync, ignores existing subs; needs MediaFusion + Groq + ffmpeg).' },
@@ -49,7 +68,9 @@ function normalize(config) {
   // env wins over the bare default so TRANSCRIBE_PROVIDER=local works without editing config
   c.transcribeProvider = c.transcribeProvider || process.env.TRANSCRIBE_PROVIDER || 'groq';
   c.mode = c.mode || 'auto';
-  c.targetLang = TARGET_LANG;
+  // Unknown/absent code -> default. Also guards junk pasted into the install URL,
+  // which would otherwise reach the prompt and the Stremio track label.
+  c.targetLang = LANGS[c.targetLang] ? c.targetLang : TARGET_LANG;
   // strip trailing /manifest.json or slash from mediafusion url
   if (c.mediafusionUrl) {
     c.mediafusionUrl = c.mediafusionUrl.replace(/\/manifest\.json\/?$/, '').replace(/\/$/, '');
@@ -67,4 +88,4 @@ function decode(segment) {
   catch (_) { try { return JSON.parse(segment); } catch (_) { return null; } }
 }
 
-module.exports = { TARGET_LANG, FIELDS, validate, normalize, encode, decode };
+module.exports = { TARGET_LANG, LANGS, langName, FIELDS, validate, normalize, encode, decode };

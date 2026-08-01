@@ -6,7 +6,7 @@ function fieldHtml(f) {
   const id = `f_${f.key}`;
   const help = f.help ? `<small>${f.help}</small>` : '';
   if (f.type === 'select') {
-    const opts = (f.options || []).map((o) => `<option value="${o}">${o}</option>`).join('');
+    const opts = (f.options || []).map((o) => `<option value="${o}">${(f.labels && f.labels[o]) || o}</option>`).join('');
     return `<label for="${id}">${f.label}</label><select id="${id}" data-key="${f.key}">${opts}</select>${help}`;
   }
   const inputType = f.type === 'password' ? 'password' : 'text';
@@ -20,7 +20,7 @@ function configPage() {
 <html lang="en"><head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Hebrew AI Subtitles — Configure</title>
+<title>AI Subtitles — Configure</title>
 <style>
   :root { color-scheme: dark; }
   body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; background:#14151a; color:#e7e7ea; }
@@ -34,8 +34,9 @@ function configPage() {
   code { background:#1d1f27; padding:.3rem; border-radius:4px; display:block; word-break:break-all; margin-top:.5rem; }
 </style></head>
 <body>
-<h1>Hebrew AI Subtitles</h1>
-<p>Enter your keys (stored only in your install URL). Then install in Stremio.</p>
+<h1>AI Subtitles</h1>
+<p>Pick a subtitle language and enter your keys (stored only in your install URL).
+Then install in Stremio.</p>
 <form id="cfg">${fields}</form>
 <button onclick="gen()">Generate install link</button>
 <div id="out">

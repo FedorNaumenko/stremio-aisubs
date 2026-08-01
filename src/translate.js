@@ -1,31 +1,35 @@
 'use strict';
 
+const { langName } = require('./config');
+
 const BATCH_SIZE = parseInt(process.env.TRANSLATE_BATCH_SIZE || '20', 10);
 
-const SYSTEM_PROMPT = [
-  'You are a professional Hebrew subtitle translator.',
-  'Translate each numbered subtitle line into natural, fluent, modern Hebrew.',
-  'Rules:',
-  '- Return ONLY a JSON array of objects: [{"i": <number>, "t": "<hebrew text>"}].',
-  '- Keep the exact same set of indices you were given. Do not merge or split lines.',
-  '- Preserve line breaks inside a cue using \\n.',
-  '- Keep proper nouns, brand names and on-screen text sensible; transliterate names when natural.',
-  '- Match the register and tone (slang stays casual, formal stays formal).',
-  '- Keep gender/formality consistent for a given speaker across lines.',
-  '- Do not translate non-speech markers like [music] or (laughs); leave them as-is.',
-  '- Output Hebrew text in logical reading order (the player handles RTL display).',
-  '- No commentary, no markdown, JSON only.',
-].join('\n');
+function systemPrompt(lang) {
+  return [
+    `You are a professional ${lang} subtitle translator.`,
+    `Translate each numbered subtitle line into natural, fluent, modern ${lang}.`,
+    'Rules:',
+    `- Return ONLY a JSON array of objects: [{"i": <number>, "t": "<${lang} text>"}].`,
+    '- Keep the exact same set of indices you were given. Do not merge or split lines.',
+    '- Preserve line breaks inside a cue using \\n.',
+    '- Keep proper nouns, brand names and on-screen text sensible; transliterate names when natural.',
+    '- Match the register and tone (slang stays casual, formal stays formal).',
+    '- Keep gender/formality consistent for a given speaker across lines.',
+    '- Do not translate non-speech markers like [music] or (laughs); leave them as-is.',
+    '- Output text in logical reading order (the player handles RTL display).',
+    '- No commentary, no markdown, JSON only.',
+  ].join('\n');
+}
 
 function stripFences(text) {
   return text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
 }
 
-async function callGemini(apiKey, batchJson) {
+async function callGemini(apiKey, batchJson, lang) {
   const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
   const body = {
-    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    systemInstruction: { parts: [{ text: systemPrompt(lang) }] },
     contents: [{ role: 'user', parts: [{ text: batchJson }] }],
     generationConfig: {
       temperature: 0.3,
@@ -47,13 +51,15 @@ async function callGemini(apiKey, batchJson) {
     throw new Error(`Gemini empty response (finishReason=${cand?.finishReason || '?'})`);
   }
   if (cand?.finishReason && cand.finishReason !== 'STOP') {
-    // MAX_TOKENS etc. — the JSON is almost certainly truncated.
-    throw new Error(`Gemini finishReason=${cand.finishReason} (likely truncated)`);
+    // MAX_TOKENS etc. — the JSON is truncated, but the lines the model *did* finish
+    // are still good. Return it so the caller can salvage them; throwing here is what
+    // used to make a whole batch fall back to English.
+    console.warn(`[translate] Gemini finishReason=${cand.finishReason}, salvaging partial response`);
   }
   return text;
 }
 
-async function callOpenAI(apiKey, batchJson) {
+async function callOpenAI(apiKey, batchJson, lang) {
   const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
@@ -63,7 +69,7 @@ async function callOpenAI(apiKey, batchJson) {
       temperature: 0.3,
       response_format: { type: 'json_object' },
       messages: [
-        { role: 'system', content: SYSTEM_PROMPT + '\nWrap the array in {"lines": [...]}.' },
+        { role: 'system', content: systemPrompt(lang) + '\nWrap the array in {"lines": [...]}.' },
         { role: 'user', content: batchJson },
       ],
     }),
@@ -73,44 +79,57 @@ async function callOpenAI(apiKey, batchJson) {
   return data.choices?.[0]?.message?.content || '';
 }
 
+// Salvage {"i":N,"t":"..."} pairs out of JSON that won't parse (truncated mid-array
+// is the common case). Keeps the lines the model did finish instead of throwing the
+// whole batch away and leaking source text.
+function salvagePairs(text) {
+  const out = [];
+  const re = /"i"\s*:\s*(\d+)\s*,\s*"t"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    // Re-parse as a JSON string so \n, \" and \uXXXX are unescaped correctly.
+    try { out.push({ i: parseInt(m[1], 10), t: JSON.parse(`"${m[2]}"`) }); } catch (_) {}
+  }
+  return out;
+}
+
 function parseModelArray(raw) {
   const text = stripFences(raw);
   let parsed;
-  try { parsed = JSON.parse(text); } catch (_) { return null; }
+  try { parsed = JSON.parse(text); } catch (_) { return salvagePairs(text); }
   if (Array.isArray(parsed)) return parsed;
   if (parsed && Array.isArray(parsed.lines)) return parsed.lines;
-  return null;
+  return salvagePairs(text);
 }
 
-async function translateBatch(cues, config) {
+// Ask the model for the lines of `cues` that are still null in `out`, and fill them
+// in place. Returns the number still missing afterwards, so a retry re-asks only for
+// those (cheaper, and far likelier to fit the output budget than the whole batch).
+async function translateBatch(cues, config, out) {
   const provider = config.translateProvider || 'gemini';
-  const payload = JSON.stringify(cues.map((c, i) => ({ i, t: c.text })));
+  const lang = langName(config.targetLang);
+  const todo = cues.map((c, i) => ({ i, t: c.text })).filter((x) => out[x.i] == null);
+  if (!todo.length) return 0;
+  const payload = JSON.stringify(todo);
+
   let raw;
-  if (provider === 'openai') raw = await callOpenAI(config.openaiKey, payload);
-  else raw = await callGemini(config.geminiKey, payload);
+  if (provider === 'openai') raw = await callOpenAI(config.openaiKey, payload, lang);
+  else raw = await callGemini(config.geminiKey, payload, lang);
 
   const arr = parseModelArray(raw);
-  if (!arr) {
-    // Unparseable / truncated JSON — surface it so the batch is retried instead
-    // of silently caching the English source as "Hebrew".
-    throw new Error(`unparseable model response (${raw.length} chars): ${raw.slice(0, 200)}`);
-  }
-
-  const out = cues.map((c) => c.text); // fallback to original (per-line)
-  let filled = 0;
+  // Only accept indices we actually asked for. A retry sends a short list, and a model
+  // that renumbers it 0..n-1 would otherwise overwrite lines that are already correct —
+  // wrong text on screen is worse than leaving one line in English.
+  const asked = new Set(todo.map((x) => x.i));
   for (const item of arr) {
     const idx = typeof item.i === 'number' ? item.i : parseInt(item.i, 10);
-    if (idx >= 0 && idx < out.length && typeof item.t === 'string') {
-      out[idx] = item.t;
-      filled++;
-    }
+    if (asked.has(idx) && typeof item.t === 'string') out[idx] = item.t;
   }
-  // If the model dropped a meaningful chunk of lines (truncation), retry rather
-  // than serve a half-translated batch.
-  if (filled < Math.ceil(cues.length * 0.8)) {
-    throw new Error(`only ${filled}/${cues.length} lines translated (incomplete)`);
+  const missing = out.reduce((n, t) => n + (t == null ? 1 : 0), 0);
+  if (missing && !arr.length) {
+    throw new Error(`unparseable model response (${raw.length} chars): ${raw.slice(0, 200)}`);
   }
-  return out;
+  return missing;
 }
 
 const CONCURRENCY = parseInt(process.env.TRANSLATE_CONCURRENCY || '4', 10);
@@ -127,16 +146,16 @@ function collectDone(batches, translatedBatches) {
   return out;
 }
 
-// Translate a full cue list to Hebrew, preserving timings. Returns new cues.
-// Throws if every batch fails (so we never cache untranslated source as Hebrew).
-// onProgress(partialCues) is called after each batch completes, in timestamp
-// order, so callers can serve a growing subtitle file while work continues.
-async function translateToHebrew(cues, config, onProgress) {
+// Translate a full cue list to config.targetLang, preserving timings. Returns new
+// cues. Throws if not a single line got translated (so we never cache untranslated
+// source as a translation). onProgress(partialCues) is called after each batch
+// completes, in timestamp order, so callers can serve a growing file while work runs.
+async function translateCues(cues, config, onProgress) {
   const batches = [];
   for (let i = 0; i < cues.length; i += BATCH_SIZE) batches.push(cues.slice(i, i + BATCH_SIZE));
 
   const translatedBatches = new Array(batches.length);
-  let failures = 0;
+  let filledTotal = 0;
   let done = 0;
   let next = 0;
 
@@ -149,22 +168,25 @@ async function translateToHebrew(cues, config, onProgress) {
     while (next < batches.length) {
       const idx = next++;
       const batch = batches[idx];
-      let lastErr;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      // Partial results accumulate across attempts — a truncated response still
+      // contributes its finished lines, and only the gaps are re-asked.
+      const out = new Array(batch.length).fill(null);
+      let missing = batch.length;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3 && missing > 0; attempt++) {
+        if (attempt) await new Promise((r) => setTimeout(r, 500 * attempt));
         try {
-          translatedBatches[idx] = await translateBatch(batch, config);
-          lastErr = null;
-          break;
+          missing = await translateBatch(batch, config, out);
+          lastErr = missing ? new Error(`${missing}/${batch.length} lines not returned`) : null;
         } catch (err) {
           lastErr = err;
-          await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
         }
       }
-      if (lastErr) {
-        failures++;
-        console.error(`[translate] batch ${idx} failed after retries, keeping source:`, lastErr.message);
-        translatedBatches[idx] = batch.map((c) => c.text);
+      filledTotal += batch.length - missing;
+      if (missing) {
+        console.error(`[translate] batch ${idx}: ${missing}/${batch.length} lines kept as source:`, lastErr && lastErr.message);
       }
+      translatedBatches[idx] = out.map((t, j) => (t == null ? batch[j].text : t));
       done++;
       console.log(`[translate] batch ${idx} done (${done}/${batches.length})`);
       emit();
@@ -173,7 +195,9 @@ async function translateToHebrew(cues, config, onProgress) {
 
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, batches.length) }, worker));
 
-  if (failures === batches.length) {
+  // Count lines, not batches: batches that fill 1 of 20 and give up would otherwise
+  // pass this check and get near-total source text cached as a "translation".
+  if (!filledTotal) {
     throw new Error('all translation batches failed (check API key / provider)');
   }
 
@@ -185,4 +209,4 @@ async function translateToHebrew(cues, config, onProgress) {
   return result;
 }
 
-module.exports = { translateToHebrew };
+module.exports = { translateCues, parseModelArray };

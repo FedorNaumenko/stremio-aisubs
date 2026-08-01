@@ -334,7 +334,10 @@ async function wholeFileTranscribe(streamUrl, config) {
   try {
     const data = await transcribeFile(audioPath, config);
     console.log(`[transcribe] ${resolveProvider(config)} OK: language=${data.language || '?'}, segments=${(data.segments || []).length}`);
-    const cues = segsToCues(data, 0);
+    const raw = segsToCues(data, 0);
+    // Same lead-in/out hallucination trim the chunked path gets — the whole file
+    // is one "chunk", so its edges are 0 .. last cue end.
+    const cues = cleanBoundary(raw, 0, raw.length ? raw[raw.length - 1].end : 0);
     console.log('[transcribe] first transcript lines:');
     cues.slice(0, 4).forEach((c) => console.log(`   [${fmtTs(c.start)}] ${c.text}`));
     return cues;
@@ -367,4 +370,4 @@ async function transcribeFromStream(streamUrl, config, { onChunkCues } = {}) {
   return cues;
 }
 
-module.exports = { transcribeFromStream };
+module.exports = { transcribeFromStream, cleanBoundary, isNonSpeech };

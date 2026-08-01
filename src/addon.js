@@ -1,18 +1,18 @@
 'use strict';
 
 const pkg = require('../package.json');
-const { FIELDS, TARGET_LANG, normalize } = require('./config');
+const { FIELDS, normalize } = require('./config');
 const cache = require('./lib/cache');
-const { generateHebrewSrt } = require('./generate');
+const { generateSubtitles } = require('./generate');
 
 const SDK_TYPE_MAP = { text: 'text', password: 'password', select: 'select' };
 
 function buildManifest() {
   return {
-    id: 'community.hebrew.ai.subtitles',
+    id: 'community.hebrew.ai.subtitles', // unchanged: renaming it would orphan existing installs
     version: pkg.version,
-    name: 'Hebrew AI Subtitles',
-    description: 'Generates Hebrew subtitles via AI — translates existing subs, or transcribes audio (MediaFusion + Real-Debrid) when none exist.',
+    name: 'AI Subtitles',
+    description: 'Generates subtitles in your language via AI — translates existing subs, or transcribes audio (MediaFusion + Real-Debrid) when none exist.',
     logo: 'https://dl.strem.io/addon-logo.png',
     resources: ['subtitles'],
     types: ['movie', 'series'],
@@ -39,7 +39,7 @@ function startJob(key, ctx) {
   // Cache each partial result so a reselect mid-job returns whatever's translated
   // so far (beginning first) instead of the placeholder.
   const onPartial = (srt) => { try { cache.putCached(key, srt); } catch (_) {} };
-  generateHebrewSrt({ ...ctx, onPartial })
+  generateSubtitles({ ...ctx, onPartial })
     .then((srt) => { cache.putCached(key, srt); cache.setJob(key, 'done'); })
     .catch((err) => { console.error('[job] failed:', err.message); cache.setJob(key, 'error', err.message); });
 }
@@ -48,7 +48,9 @@ function startJob(key, ctx) {
 async function subtitlesHandler(args) {
   const config = normalize(args.config || {});
   const extra = args.extra || {};
-  const key = cache.keyFor(args.id, extra, TARGET_LANG, config.mode);
+  // targetLang is part of the key: two users on different languages must not
+  // collide on one cache entry.
+  const key = cache.keyFor(args.id, extra, config.targetLang, config.mode);
 
   if (!cache.getCached(key)) {
     startJob(key, { id: args.id, type: args.type, extra, config });
@@ -56,7 +58,7 @@ async function subtitlesHandler(args) {
 
   return {
     subtitles: [
-      { id: `heb-ai-${key}`, url: `${baseUrl()}/sub/${key}.srt`, lang: TARGET_LANG },
+      { id: `${config.targetLang}-ai-${key}`, url: `${baseUrl()}/sub/${key}.srt`, lang: config.targetLang },
     ],
     cacheMaxAge: 60, // let Stremio re-ask soon while generation finishes
   };

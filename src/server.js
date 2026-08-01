@@ -29,9 +29,12 @@ app.get('/sub/:file', (req, res) => {
   const cached = cache.getCached(key);
   if (cached) return res.end(cached);
 
+  // ponytail: English placeholder — this route only has the cache key, not the
+  // user's config, so it can't know the target language. Not worth a lang sidecar
+  // in the cache for a string that shows for ~20s.
   const job = cache.getJob(key);
-  let msg = 'מכין כתוביות בעברית… בחר/י שוב בעוד רגע';
-  if (job && job.status === 'error') msg = 'שגיאה ביצירת הכתוביות. נסה/י שוב.';
+  let msg = 'Generating AI subtitles… reselect in a moment';
+  if (job && job.status === 'error') msg = 'Subtitle generation failed. Try again.';
   res.end(`1\n00:00:01,000 --> 00:00:08,000\n${msg}\n`);
 });
 
@@ -45,6 +48,6 @@ app.get(['/', '/configure', '/:config/configure'], (req, res) => {
 app.use(getRouter(addonInterface));
 
 app.listen(PORT, () => {
-  console.log(`Hebrew AI Subtitles addon on http://127.0.0.1:${PORT}`);
+  console.log(`AI Subtitles addon on http://127.0.0.1:${PORT}`);
   console.log(`Configure at http://127.0.0.1:${PORT}/configure`);
 });
