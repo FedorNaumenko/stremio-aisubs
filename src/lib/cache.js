@@ -11,9 +11,14 @@ fs.mkdirSync(CACHE_DIR, { recursive: true });
 // status: 'pending' | 'done' | 'error'
 const jobs = new Map();
 
-function keyFor(id, extra, targetLang, mode) {
-  const sig = [id, extra.videoHash || '', extra.videoSize || '', extra.filename || '', targetLang, mode || 'auto']
-    .join('|');
+// Deliberately ignores `extra` (videoHash/videoSize/filename). Stremio sends several
+// subtitle requests per playback with different `extra` payloads, and including them
+// minted a fresh key each time — so the same episode was transcribed and translated
+// twice over, at double the CPU and double the API spend. In transcribe mode we
+// re-resolve the stream ourselves anyway, so `extra` bought us nothing.
+// Trade-off: a different rip of the same episode reuses these subtitles.
+function keyFor(id, targetLang, mode) {
+  const sig = [id, targetLang, mode || 'auto'].join('|');
   return crypto.createHash('sha1').update(sig).digest('hex').slice(0, 16);
 }
 

@@ -4,7 +4,18 @@ const { fetchExistingSubtitle } = require('./sources');
 const { resolveStreamUrl } = require('./resolve');
 const { transcribeFromStream } = require('./transcribe');
 const { translateCues } = require('./translate');
+const { isRtl } = require('./config');
 const { buildSrt } = require('./lib/srt');
+
+// Hebrew/Arabic lines are stored in logical order (the model is told to do that), but
+// a player that assumes an LTR paragraph puts the trailing "." at the wrong end of the
+// sentence. U+202B/U+202C pin each line to RTL so punctuation lands correctly whatever
+// the player defaults to. Applied per line, so multi-line cues each get their own run.
+function srtFor(cues, lang) {
+  if (!isRtl(lang)) return buildSrt(cues);
+  const wrap = (t) => String(t).split('\n').map((l) => `‫${l}‬`).join('\n');
+  return buildSrt(cues.map((c) => ({ ...c, text: wrap(c.text) })));
+}
 
 // Produce an SRT string in config.targetLang for a given content item.
 // 1) Use an existing (English) subtitle if one exists -> translate.
@@ -23,13 +34,13 @@ async function generateSubtitles({ id, type, extra, config, onPartial }) {
     // Translate-only path: translate the whole cue list, emitting progressively.
     const cues = existing.cues;
     if (!cues || !cues.length) throw new Error('no cues produced');
-    const onProgress = emit ? (partial) => { if (partial.length) emit(buildSrt(partial)); } : undefined;
+    const onProgress = emit ? (partial) => { if (partial.length) emit(srtFor(partial, config.targetLang)); } : undefined;
     const translated = await translateCues(cues, config, onProgress);
     console.log(`[generate] ${id} via translate(${existing.source}): ${translated.length} cues -> ${config.targetLang}. Sample:`);
     for (let i = 0; i < Math.min(3, translated.length); i++) {
       console.log(`   [${fmt(cues[i].start)}] "${cues[i].text}" -> "${translated[i].text}"`);
     }
-    return buildSrt(translated);
+    return srtFor(translated, config.targetLang);
   }
 
   // Transcription path: resolve the stream, then transcribe+translate chunk by
@@ -49,7 +60,7 @@ async function generateSubtitles({ id, type, extra, config, onPartial }) {
     const out = await translateCues(chunkCues, config);
     if (!firstSample) firstSample = { src: chunkCues.slice(0, 3), out: out.slice(0, 3) };
     soFar.push(...out);
-    if (emit) emit(buildSrt(soFar));
+    if (emit) emit(srtFor(soFar, config.targetLang));
   };
 
   await transcribeFromStream(streamUrl, config, { onChunkCues });
@@ -62,7 +73,7 @@ async function generateSubtitles({ id, type, extra, config, onPartial }) {
       console.log(`   [${fmt(firstSample.src[i].start)}] "${firstSample.src[i].text}" -> "${firstSample.out[i].text}"`);
     }
   }
-  return buildSrt(soFar);
+  return srtFor(soFar, config.targetLang);
 }
 
 module.exports = { generateSubtitles };

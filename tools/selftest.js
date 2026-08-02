@@ -165,6 +165,45 @@ async function testTotalFailure() {
   assert.strictEqual(langName(undefined), 'Hebrew');
 }
 
+// ---------- cue timing is tightened to speech, not left tiling the audio ----------
+
+{
+  const { keyFor } = require('../src/lib/cache');
+  // One key per (id, lang, mode) — Stremio's varying `extra` used to mint a new key
+  // per request and run the whole job twice.
+  assert.strictEqual(keyFor('tt1:3:9', 'heb', 'transcribe'), keyFor('tt1:3:9', 'heb', 'transcribe'),
+    'same content -> same key');
+  assert.notStrictEqual(keyFor('tt1:3:9', 'heb', 'transcribe'), keyFor('tt1:3:9', 'spa', 'transcribe'),
+    'language still separates cache entries');
+  assert.notStrictEqual(keyFor('tt1:3:9', 'heb', 'transcribe'), keyFor('tt1:3:9', 'heb', 'auto'),
+    'mode still separates cache entries');
+}
+
+{
+  const { tightenTimings } = require('../src/transcribe');
+  // Real timings from a Whisper run — segments tile the audio edge to edge, so
+  // "Anything yet?" (13 chars) occupied the screen for a full 5 seconds.
+  const out = tightenTimings([
+    cue(0, 5000, 'Anything yet?'),
+    cue(5000, 7000, 'Diopens it, and there on his porch is the snail,'),
+    cue(7000, 30000, 'x'.repeat(400)),
+  ]);
+  assert.strictEqual(out[0].end, 1200, 'short line clamped to the 1200ms floor, not left hanging 5s');
+  assert.strictEqual(out[1].end, 7000, 'a cue that already fits its text is left alone');
+  assert.strictEqual(out[2].end, 7000 + 7000, 'very long text capped at MAX_CUE_MS');
+  assert.ok(out.every((c) => c.end > c.start), 'never produces a zero/negative duration');
+  // Only ever shortens — a tightened cue can never run into the next one.
+  assert.ok(out.every((c, i) => c.end <= [5000, 7000, 30000][i]), 'never extends past the original end');
+}
+
+// ---------- RTL punctuation ----------
+
+{
+  const { isRtl } = require('../src/config');
+  assert.ok(isRtl('heb') && isRtl('ara'), 'hebrew/arabic are RTL');
+  assert.ok(!isRtl('spa') && !isRtl('eng'), 'latin scripts are not');
+}
+
 // ---------- srt round-trip ----------
 
 {

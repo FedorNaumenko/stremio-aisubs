@@ -22,6 +22,11 @@ const LANGS = {
 
 const langName = (code) => LANGS[code] || LANGS[TARGET_LANG];
 
+// Right-to-left scripts. Their SRT lines need an explicit bidi direction, or players
+// that assume LTR put trailing punctuation on the wrong end of the sentence.
+const RTL_LANGS = new Set(['heb', 'ara']);
+const isRtl = (code) => RTL_LANGS.has(code);
+
 // Field metadata drives the custom /configure form.
 const FIELDS = [
   { key: 'targetLang', label: 'Subtitle language', type: 'select',
@@ -88,4 +93,4 @@ function decode(segment) {
   catch (_) { try { return JSON.parse(segment); } catch (_) { return null; } }
 }
 
-module.exports = { TARGET_LANG, LANGS, langName, FIELDS, validate, normalize, encode, decode };
+module.exports = { TARGET_LANG, LANGS, langName, isRtl, FIELDS, validate, normalize, encode, decode };

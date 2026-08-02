@@ -151,16 +151,33 @@ function transcribeFile(filePath, config, promptText) {
   return groqTranscribe(filePath, config.groqKey, promptText);
 }
 
+// Whisper returns segments that tile the audio edge to edge: each one ends exactly
+// where the next begins, silence included. Rendered as-is, a short line sits on screen
+// for the whole gap until somebody speaks again. Shorten each cue to a plausible
+// reading time for its own text — never lengthen, so we can't overrun the next cue.
+const MAX_CUE_MS = parseInt(process.env.MAX_CUE_MS || '7000', 10);
+const MIN_CUE_MS = parseInt(process.env.MIN_CUE_MS || '1200', 10);
+const CHARS_PER_SEC = 17; // ~average subtitle reading speed
+
+function tightenTimings(cues) {
+  return cues.map((c) => {
+    const readMs = Math.round((c.text.length / CHARS_PER_SEC) * 1000);
+    const want = Math.min(Math.max(readMs, MIN_CUE_MS), MAX_CUE_MS);
+    return want < (c.end - c.start) ? { ...c, end: c.start + want } : c;
+  });
+}
+
 // segments (seconds, chunk-relative) -> cues (ms, absolute via offset)
 function segsToCues(data, offsetMs) {
   const segs = Array.isArray(data.segments) ? data.segments : [];
-  return segs
+  const cues = segs
     .filter((s) => s.text && s.text.trim() && !isNonSpeech(s.text))
     .map((s) => ({
       start: Math.round(s.start * 1000) + offsetMs,
       end: Math.round(s.end * 1000) + offsetMs,
       text: s.text.trim(),
     }));
+  return tightenTimings(cues);
 }
 
 function cleanBoundary(cues, chunkStartMs, chunkEndMs) {
@@ -410,4 +427,4 @@ async function transcribeFromStream(streamUrl, config, { onChunkCues } = {}) {
   return cues;
 }
 
-module.exports = { transcribeFromStream, cleanBoundary, isNonSpeech, pickAudioStream };
+module.exports = { transcribeFromStream, cleanBoundary, isNonSpeech, pickAudioStream, tightenTimings };

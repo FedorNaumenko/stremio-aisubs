@@ -58,7 +58,7 @@ async function subtitlesHandler(args) {
   const extra = args.extra || {};
   // targetLang is part of the key: two users on different languages must not
   // collide on one cache entry.
-  const key = cache.keyFor(args.id, extra, config.targetLang, config.mode);
+  const key = cache.keyFor(args.id, config.targetLang, config.mode);
 
   if (!cache.getCached(key)) {
     startJob(key, { id: args.id, type: args.type, extra, config });
