@@ -59,7 +59,7 @@ async function searchOpenSubtitles(id, lang, apiKey) {
   const params = new URLSearchParams({ languages: lang, imdb_id: imdbNum });
   if (season != null) params.set('season_number', String(season));
   if (episode != null) params.set('episode_number', String(episode));
-  const headers = { 'Api-Key': apiKey, 'User-Agent': 'stremio-hebrew-subs/0.1' };
+  const headers = { 'Api-Key': apiKey, 'User-Agent': 'stremio-aisubs/0.1' };
   const data = await fetchJson(
     `https://api.opensubtitles.com/api/v1/subtitles?${params.toString()}`,
     { headers }
@@ -78,7 +78,7 @@ async function resolveOpenSubtitlesUrl(fileId, apiKey) {
   const headers = {
     'Api-Key': apiKey,
     'Content-Type': 'application/json',
-    'User-Agent': 'stremio-hebrew-subs/0.1',
+    'User-Agent': 'stremio-aisubs/0.1',
   };
   const data = await fetchJson('https://api.opensubtitles.com/api/v1/download', {
     method: 'POST', headers, body: JSON.stringify({ file_id: fileId }),

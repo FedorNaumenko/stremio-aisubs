@@ -1,7 +1,7 @@
 {
-  "name": "stremio-hebrew-subs",
+  "name": "stremio-aisubs",
   "version": "0.1.0",
-  "description": "Stremio subtitles addon that generates Hebrew subtitles via AI translation + Whisper transcription (MediaFusion + Real-Debrid).",
+  "description": "Stremio subtitles addon that generates subtitles in 27 languages via AI translation + Whisper transcription (MediaFusion + Real-Debrid).",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
@@ -11,7 +11,7 @@
   "keywords": [
     "stremio",
     "subtitles",
-    "hebrew",
+    "translation",
     "whisper",
     "ai"
   ],

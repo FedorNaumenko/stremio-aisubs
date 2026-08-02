@@ -1,9 +1,9 @@
-# Deploy: Hebrew AI Subtitles addon + Caddy (auto-HTTPS) on an always-on VM.
+# Deploy: AI Subtitles addon + Caddy (auto-HTTPS) on an always-on VM.
 # Stremio requires HTTPS for remote addons, so Caddy terminates TLS using a free
 # Let's Encrypt cert for your DuckDNS subdomain and reverse-proxies to the app.
 #
 # Set DOMAIN before `docker compose up -d`, e.g.:
-#   export DOMAIN=my-hebrew-subs.duckdns.org
+#   export DOMAIN=my-ai-subs.duckdns.org
 # (or put DOMAIN=... in a .env file next to this compose file).
 
 services:

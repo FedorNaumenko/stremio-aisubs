@@ -11,7 +11,7 @@ function norm(s) {
 
 async function getStreams(base, type, id) {
   const url = `${base}/stream/${type}/${encodeURIComponent(id)}.json`;
-  const res = await fetch(url, { headers: { 'User-Agent': 'stremio-hebrew-subs/0.1' } });
+  const res = await fetch(url, { headers: { 'User-Agent': 'stremio-aisubs/0.1' } });
   if (!res.ok) return [];
   const data = await res.json().catch(() => null);
   return data && Array.isArray(data.streams) ? data.streams : [];
@@ -62,7 +62,7 @@ async function followToDirect(url) {
   try {
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Range: 'bytes=0-1', 'User-Agent': 'stremio-hebrew-subs/0.1' },
+      headers: { Range: 'bytes=0-1', 'User-Agent': 'stremio-aisubs/0.1' },
     });
     // res.url is the final URL after redirects.
     if (res.url && /^https?:/.test(res.url)) return res.url;

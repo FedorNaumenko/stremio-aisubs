@@ -9,7 +9,10 @@ const SDK_TYPE_MAP = { text: 'text', password: 'password', select: 'select' };
 
 function buildManifest() {
   return {
-    id: 'community.hebrew.ai.subtitles', // unchanged: renaming it would orphan existing installs
+    // Changing this makes Stremio treat it as a different addon — anyone on the old
+    // 'community.hebrew.ai.subtitles' id must remove and re-add it. Cached subtitles
+    // are unaffected (keyed by content + language, not by addon id).
+    id: 'community.ai.subtitles',
     version: pkg.version,
     name: 'AI Subtitles',
     description: 'Generates subtitles in your language via AI — translates existing subs, or transcribes audio (MediaFusion + Real-Debrid) when none exist.',

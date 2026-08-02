@@ -55,9 +55,9 @@ sudo netfilter-persistent save
 ## 3. Point a DuckDNS subdomain at the VM
 
 1. Go to <https://www.duckdns.org>, sign in, create a subdomain
-   (e.g. `my-hebrew-subs`).
+   (e.g. `my-ai-subs`).
 2. Set its IP to your VM's public IP. Your domain is
-   `my-hebrew-subs.duckdns.org`.
+   `my-ai-subs.duckdns.org`.
 
 ## 4. Install Docker on the VM
 
@@ -74,14 +74,14 @@ Either `git clone` your repo, or copy this folder up with `scp`/`rsync`:
 ```bash
 # from your Mac, in the project dir:
 rsync -av --exclude node_modules --exclude .cache --exclude .git \
-  ./ ubuntu@<PUBLIC_IP>:~/stremio-hebrew-subs/
+  ./ ubuntu@<PUBLIC_IP>:~/stremio-aisubs/
 ```
 
 ## 6. Launch
 
 On the VM, in the project directory:
 ```bash
-export DOMAIN=my-hebrew-subs.duckdns.org   # your DuckDNS domain
+export DOMAIN=my-ai-subs.duckdns.org   # your DuckDNS domain
 docker compose up -d --build
 ```
 Caddy will obtain a TLS certificate automatically (give it ~30s on first run).
@@ -94,7 +94,7 @@ docker compose logs -f app    # watch generation logs
 
 ## 7. Configure and install in Stremio
 
-1. Open `https://my-hebrew-subs.duckdns.org/configure` in a browser.
+1. Open `https://my-ai-subs.duckdns.org/configure` in a browser.
 2. Pick your **subtitle language**, fill in your **MediaFusion URL**, **Groq key**,
    **Gemini key**, and set **mode = transcribe** (or auto). Keys are encoded into the
    manifest URL — the **server stores no secrets**.

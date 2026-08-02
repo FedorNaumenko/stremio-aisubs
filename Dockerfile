@@ -14,5 +14,5 @@ ENV PORT=7700
 EXPOSE 7700
 
 # Set BASE_URL at runtime to your public HTTPS URL, e.g.
-#   docker run -e BASE_URL=https://subs.example.com -p 7700:7700 hebrew-subs
+#   docker run -e BASE_URL=https://subs.example.com -p 7700:7700 aisubs
 CMD ["node", "src/server.js"]
