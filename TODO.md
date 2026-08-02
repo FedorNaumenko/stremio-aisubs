@@ -39,6 +39,16 @@ Tracking what's left. Roughly ordered by priority.
 
 ## Robustness
 
+- [x] **Transcribe the right audio track.** ffmpeg was invoked with `-vn` and no
+  `-map`, so it took whichever audio stream came first. On dubbed releases that's the
+  dub: Big Bang Theory S03E08 resolved to a file with `rus "Кураж-Бамбей"`,
+  `rus "СТС"`, `eng "English"` and produced fluent nonsense with **no error anywhere**
+  ("At the moment, the X-toys have been waiting for us..."). `transcribe.js` now
+  ffprobes once per job, prefers a track tagged `AUDIO_LANG` (default `eng`), and falls
+  back to the first track when nothing matches or ffprobe is unavailable. Same episode
+  now yields "T minus five hours, 37 minutes to onset of meteor shower." Selection
+  logic covered by `npm test`.
+
 - [x] **Salvage parser for malformed Gemini JSON.** Root cause was the retry loop
   throwing away partial batches: attempt 1 returns 15/20 lines and throws, attempt 2
   returns 14/20 and throws, and all 20 fall back to English (the ~29 leaked lines around

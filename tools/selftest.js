@@ -7,7 +7,7 @@
 
 const assert = require('assert');
 
-const { cleanBoundary, isNonSpeech } = require('../src/transcribe');
+const { cleanBoundary, isNonSpeech, pickAudioStream } = require('../src/transcribe');
 const { translateCues, parseModelArray } = require('../src/translate');
 const { normalize, langName } = require('../src/config');
 const { parseSrt, buildSrt } = require('../src/lib/srt');
@@ -41,6 +41,26 @@ const cue = (start, end, text) => ({ start, end, text });
 
 assert.ok(isNonSpeech('[music]') && isNonSpeech('(laughs)') && isNonSpeech('♪'), 'non-speech tags dropped');
 assert.ok(!isNonSpeech('(laughs) that is absurd'), 'mixed line kept');
+
+// ---------- audio track selection ----------
+
+{
+  // Real layout from a dubbed release: two Russian dubs before the English track.
+  // ffmpeg's default (-vn, no -map) takes index 1 and transcribes the dub.
+  const dubbed = [
+    { index: 1, tags: { language: 'rus', title: 'Кураж-Бамбей' } },
+    { index: 2, tags: { language: 'rus', title: 'СТС' } },
+    { index: 3, tags: { language: 'eng', title: 'English' } },
+  ];
+  assert.strictEqual(pickAudioStream(dubbed, 'eng').index, 3, 'picks the English track, not ffmpeg default');
+  assert.strictEqual(pickAudioStream(dubbed, 'rus').index, 1, 'honours a different AUDIO_LANG');
+
+  // No match -> first track, so we still produce something rather than no audio
+  // (an empty -map is what caused "Output file does not contain any stream").
+  assert.strictEqual(pickAudioStream(dubbed, 'jpn').index, 1, 'no match falls back to first track');
+  assert.strictEqual(pickAudioStream([{ index: 1 }], 'eng').index, 1, 'untagged single track');
+  assert.strictEqual(pickAudioStream([], 'eng'), null, 'no audio -> null');
+}
 
 // ---------- salvaging truncated / malformed model JSON ----------
 

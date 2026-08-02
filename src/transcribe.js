@@ -191,13 +191,50 @@ function ffmpegInputArgs(streamUrl) {
   ];
 }
 
+// ---------- audio track selection ----------
+
+// Which language's audio to transcribe (ISO 639-2, as tagged in the container).
+const AUDIO_LANG = (process.env.AUDIO_LANG || 'eng').toLowerCase();
+
+// Releases frequently ship a dub as track 0, which is exactly what ffmpeg picks
+// when you give it `-vn` and no `-map`. Transcribing that yields fluent nonsense
+// in the wrong language, with no error anywhere. Prefer a track tagged with the
+// wanted language; fall back to the first one when nothing is tagged.
+function pickAudioStream(streams, wantLang) {
+  if (!streams || !streams.length) return null;
+  const lang = (s) => String((s.tags && s.tags.language) || '').toLowerCase();
+  return streams.find((s) => lang(s).startsWith(wantLang)) || streams[0];
+}
+
+// Returns ['-map', '0:<idx>'] for the chosen audio track, or [] if we can't tell
+// (no ffprobe, single track, untagged) — in which case ffmpeg's default applies.
+function audioMapArgs(streamUrl) {
+  return new Promise((resolve) => {
+    const ff = spawn('ffprobe', ['-v', 'error', '-select_streams', 'a',
+      '-show_entries', 'stream=index:stream_tags=language,title', '-of', 'json', streamUrl]);
+    let out = '';
+    ff.stdout.on('data', (d) => { out += d.toString(); });
+    ff.on('error', () => resolve([])); // ffprobe missing -> keep ffmpeg's default
+    ff.on('close', () => {
+      let streams;
+      try { streams = JSON.parse(out).streams; } catch (_) { return resolve([]); }
+      if (!streams || streams.length < 2) return resolve([]); // nothing to choose between
+      const chosen = pickAudioStream(streams, AUDIO_LANG);
+      if (!chosen) return resolve([]);
+      const label = (s) => `${(s.tags && s.tags.language) || '?'}${s.tags && s.tags.title ? ` "${s.tags.title}"` : ''}`;
+      console.log(`[transcribe] ${streams.length} audio tracks (${streams.map(label).join(', ')}) -> using ${label(chosen)}`);
+      resolve(['-map', `0:${chosen.index}`]);
+    });
+  });
+}
+
 // Whole-file extraction (fallback path + dev audio cache).
-function extractAudio(streamUrl, fmt) {
+function extractAudio(streamUrl, fmt, mapArgs) {
   fmt = fmt || { ext: 'ogg', codecArgs: ['-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '16k'] };
   const out = path.join(os.tmpdir(), `hebsub-${crypto.randomBytes(6).toString('hex')}.${fmt.ext}`);
   const args = [
     ...ffmpegInputArgs(streamUrl),
-    '-vn', ...fmt.codecArgs,
+    '-vn', ...(mapArgs || []), ...fmt.codecArgs,
     '-y', out,
   ];
   return new Promise((resolve, reject) => {
@@ -244,14 +281,14 @@ function parseCsv(csvPath, dir) {
 // Stream the source once through ffmpeg's segment muxer, transcribing each
 // segment as it completes so subtitles for the start appear within seconds.
 // Calls onChunkCues(cues) per segment. Returns the full cue list.
-async function transcribeChunked(streamUrl, config, onChunkCues) {
+async function transcribeChunked(streamUrl, config, onChunkCues, mapArgs) {
   const fmt = audioFormat(config);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hebsub-seg-'));
   const csvPath = path.join(dir, 'list.csv');
   const segPattern = path.join(dir, `seg_%03d.${fmt.ext}`);
   const args = [
     ...ffmpegInputArgs(streamUrl),
-    '-vn', ...fmt.codecArgs,
+    '-vn', ...(mapArgs || []), ...fmt.codecArgs,
     '-f', 'segment', '-segment_time', String(CHUNK_SECONDS), '-reset_timestamps', '1',
     '-segment_list', csvPath, '-segment_list_type', 'csv',
     segPattern,
@@ -319,7 +356,7 @@ async function transcribeChunked(streamUrl, config, onChunkCues) {
 
 // ---------- whole-file transcription (fallback) ----------
 
-async function wholeFileTranscribe(streamUrl, config) {
+async function wholeFileTranscribe(streamUrl, config, mapArgs) {
   const fmt = audioFormat(config);
   const audioCache = process.env.TRANSCRIBE_AUDIO_CACHE;
   let audioPath;
@@ -328,7 +365,7 @@ async function wholeFileTranscribe(streamUrl, config) {
     const mb = (fs.statSync(audioPath).size / 1e6).toFixed(2);
     console.log(`[transcribe] reusing cached audio: ${audioPath} (${mb} MB)`);
   } else {
-    audioPath = await extractAudio(streamUrl, fmt);
+    audioPath = await extractAudio(streamUrl, fmt, mapArgs);
     if (audioCache) { try { fs.copyFileSync(audioPath, audioCache); } catch (_) {} }
   }
   try {
@@ -353,10 +390,13 @@ async function transcribeFromStream(streamUrl, config, { onChunkCues } = {}) {
     throw new Error('groqKey required for transcription (or set transcribeProvider=local + WHISPER_MODEL)');
   }
 
+  // One probe up front so both paths mux the right audio track.
+  const mapArgs = await audioMapArgs(streamUrl);
+
   const forceWhole = process.env.TRANSCRIBE_WHOLE_FILE || process.env.TRANSCRIBE_AUDIO_CACHE;
   if (!forceWhole) {
     try {
-      const cues = await transcribeChunked(streamUrl, config, onChunkCues);
+      const cues = await transcribeChunked(streamUrl, config, onChunkCues, mapArgs);
       if (cues.length) return cues;
       console.warn('[transcribe] chunked produced no cues; falling back to whole-file');
     } catch (err) {
@@ -364,10 +404,10 @@ async function transcribeFromStream(streamUrl, config, { onChunkCues } = {}) {
     }
   }
 
-  const cues = await wholeFileTranscribe(streamUrl, config);
+  const cues = await wholeFileTranscribe(streamUrl, config, mapArgs);
   // We bypassed the per-chunk path, so emit once so progressive callers still get output.
   if (onChunkCues && cues.length) await onChunkCues(cues);
   return cues;
 }
 
-module.exports = { transcribeFromStream, cleanBoundary, isNonSpeech };
+module.exports = { transcribeFromStream, cleanBoundary, isNonSpeech, pickAudioStream };
