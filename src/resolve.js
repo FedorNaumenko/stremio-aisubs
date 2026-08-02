@@ -29,6 +29,14 @@ function hasVideoFile(s) {
   return /\.(mkv|mp4|avi|m4v|mov|webm|ts)\b/.test(label);
 }
 
+// MediaFusion reports config/auth problems as a normal-looking "stream" whose URL is
+// a canned error clip (/static/exceptions/invalid_config.mp4). Left alone, we pick it,
+// hand it to ffmpeg, and the user sees "Output file does not contain any stream" —
+// which says nothing about the actual problem.
+function isErrorStream(s) {
+  return !!(s && s.url && /\/static\/exceptions\//.test(s.url));
+}
+
 function pickStream(streams, extra) {
   if (!streams.length) return null;
   const wantName = norm(extra.filename);
@@ -77,9 +85,20 @@ async function resolveStreamUrl(id, type, extra, config) {
     console.log('[resolve] no mediafusionUrl configured');
     return null;
   }
-  const streams = await getStreams(config.mediafusionUrl, type, id);
+  const allStreams = await getStreams(config.mediafusionUrl, type, id);
   const label = (s) => (s && ((s.behaviorHints && s.behaviorHints.filename) || s.title || s.name)) || '?';
-  console.log(`[resolve] ${id}: ${streams.length} streams; wanted filename="${extra.filename || '(none)'}"`);
+  console.log(`[resolve] ${id}: ${allStreams.length} streams; wanted filename="${extra.filename || '(none)'}"`);
+
+  // Drop MediaFusion's error placeholders; if that's all there was, say why.
+  const streams = allStreams.filter((s) => !isErrorStream(s));
+  if (!streams.length && allStreams.length) {
+    const why = String(allStreams[0].description || allStreams[0].title || 'unknown error')
+      .split('\n').filter(Boolean).join(' ');
+    throw new Error(`MediaFusion returned an error instead of streams: "${why}" `
+      + '— your MediaFusion base URL is wrong or truncated. Re-copy it from Stremio '
+      + '(Addons -> MediaFusion -> Share Addon) and reconfigure this addon.');
+  }
+
   const stream = pickStream(streams, extra);
   if (!stream || !stream.url) {
     console.log('[resolve] no usable stream picked');
