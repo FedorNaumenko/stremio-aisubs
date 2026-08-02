@@ -21,6 +21,12 @@ app.use((req, res, next) => {
   next();
 });
 
+// Addon logo, referenced by the manifest.
+app.get('/logo.png', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(require('path').join(__dirname, 'logo.png'));
+});
+
 // Serve generated subtitle files. While a job is still running we return a
 // placeholder cue so the user knows to reselect in a moment.
 app.get('/sub/:file', (req, res) => {

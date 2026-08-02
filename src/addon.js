@@ -16,7 +16,12 @@ function buildManifest() {
     version: pkg.version,
     name: 'AI Subtitles',
     description: 'Generates subtitles in your language via AI — translates existing subs, or transcribes audio (MediaFusion + Real-Debrid) when none exist.',
-    logo: 'https://dl.strem.io/addon-logo.png',
+    // Served by this addon (src/logo.png) rather than an external host, so it works
+    // wherever you deploy it. Needs BASE_URL set before start, same as subtitle URLs.
+    logo: `${baseUrl()}/logo.png`,
+    // Optional: Stremio shows this for support/abuse contact. Unset -> field omitted,
+    // rather than shipping a placeholder address.
+    ...(process.env.CONTACT_EMAIL ? { contactEmail: process.env.CONTACT_EMAIL } : {}),
     resources: ['subtitles'],
     types: ['movie', 'series'],
     catalogs: [],
